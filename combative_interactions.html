@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Combative Interactions: Mechanisms of Fungal Antagonism</title>
+<style>
+  html,body{margin:0;padding:0;background:#05080a;overflow:hidden;height:100%;}
+  #wrap{position:relative;width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;}
+  canvas{background:#05080a;display:block;max-width:100vw;max-height:100vh;}
+  #src{position:fixed;bottom:6px;left:0;right:0;text-align:center;color:#5b6b66;font:11px monospace;letter-spacing:.3px;opacity:.75;pointer-events:none;}
+  #recUI{position:fixed;top:14px;right:14px;z-index:10;display:flex;flex-direction:column;align-items:flex-end;gap:6px;}
+  #recBtn{background:#163024;color:#eafff0;border:1px solid #7be39a;border-radius:6px;padding:8px 14px;font:600 13px Georgia,serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,0.4);}
+  #recBtn:hover:not(:disabled){background:#1d3c2d;}
+  #recBtn:disabled{opacity:.55;cursor:default;}
+  #recStatus{color:#cdeede;font:11px monospace;background:rgba(5,8,10,0.65);padding:4px 9px;border-radius:4px;max-width:280px;text-align:right;line-height:1.4;}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c" width="1280" height="720"></canvas></div>
+<div id="src">Source: Awan &amp; Asiegbu (2021), "Interspecific interactions within fungal communities associated with wood decay and forest trees," Forest Microbiology, Ch.5, Elsevier — DOI:10.1016/B978-0-12-822542-4.00020-6</div>
+<div id="recUI">
+  <button id="recBtn">● Record &amp; Auto-Download</button>
+  <div id="recStatus">Click to record one full play-through (1:50) and download it automatically when it ends.</div>
+</div>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = 1280, H = 720;
+const recBtn = document.getElementById('recBtn');
+const recStatus = document.getElementById('recStatus');
+if(!window.MediaRecorder || !canvas.captureStream){
+  recBtn.disabled = true;
+  recStatus.textContent = 'In-page recording is not supported in this browser (no MediaRecorder/captureStream). Use your OS screen recorder instead (e.g. QuickTime on Mac).';
+}
+
+function resize(){
+  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+  canvas.style.width = (W*scale)+'px';
+  canvas.style.height = (H*scale)+'px';
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- math helpers ----------
+function lerp(a,b,t){ return a+(b-a)*t; }
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+function map(v,a,b,c,d){ return c+(d-c)*clamp((v-a)/(b-a),0,1); }
+function easeOut(t){ return 1-Math.pow(1-clamp(t,0,1),3); }
+function easeIn(t){ return Math.pow(clamp(t,0,1),3); }
+function easeInOut(t){ t=clamp(t,0,1); return t<0.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2; }
+function rnd(a,b){ return a+Math.random()*(b-a); }
+function pad2(n){ return String(n).padStart(2,'0'); }
+
+// ---------- particle system ----------
+let particles = [];
+function emit(x,y,opts){
+  opts = opts||{};
+  const n = opts.n||1;
+  for(let i=0;i<n;i++){
+    particles.push({
+      x:x+rnd(-(opts.spread||2),(opts.spread||2)),
+      y:y+rnd(-(opts.spread||2),(opts.spread||2)),
+      vx:(opts.vx!==undefined?opts.vx:rnd(-12,12)),
+      vy:(opts.vy!==undefined?opts.vy:rnd(-12,12)),
+      life:0,
+      maxLife:opts.life||rnd(0.6,1.4),
+      size:opts.size||rnd(1.5,3.5),
+      color:opts.color||'#bfe9c9',
+      gravity:opts.gravity!==undefined?opts.gravity:0,
+      glow:opts.glow!==undefined?opts.glow:8,
+      fade:opts.fade!==undefined?opts.fade:true,
+      shrink:opts.shrink!==undefined?opts.shrink:true
+    });
+  }
+}
+function tickParticles(dt){
+  for(let i=particles.length-1;i>=0;i--){
+    const p = particles[i];
+    p.life += dt;
+    if(p.life>=p.maxLife){ particles.splice(i,1); continue; }
+    p.vy += p.gravity*dt;
+    p.x += p.vx*dt;
+    p.y += p.vy*dt;
+    const t = p.life/p.maxLife;
+    const a = p.fade ? (1-t) : 1;
+    const sz = p.shrink ? p.size*(1-t*0.6) : p.size;
+    ctx.save();
+    ctx.globalAlpha = clamp(a,0,1);
+    if(p.glow>0){ ctx.shadowColor = p.color; ctx.shadowBlur = p.glow; }
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,Math.max(sz,0.1),0,Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ---------- text helpers ----------
+function fillText(str,x,y,opts){
+  opts=opts||{};
+  ctx.save();
+  ctx.font = (opts.weight||'600')+' '+(opts.size||22)+'px '+(opts.font||'Georgia, serif');
+  ctx.textAlign = opts.align||'center';
+  ctx.textBaseline = opts.baseline||'middle';
+  if(opts.glow){ ctx.shadowColor=opts.glowColor||opts.color||'#fff'; ctx.shadowBlur=opts.glow; }
+  ctx.fillStyle = opts.color||'#eafff0';
+  ctx.globalAlpha = opts.alpha!==undefined?opts.alpha:1;
+  ctx.fillText(str,x,y);
+  ctx.restore();
+}
+
+function panel(x,y,w,h,alpha){
+  ctx.save();
+  ctx.globalAlpha = alpha!==undefined?alpha:1;
+  ctx.fillStyle='rgba(8,18,15,0.72)';
+  ctx.strokeStyle='rgba(123,227,154,0.35)';
+  ctx.lineWidth=1.4;
+  const r=10;
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+function bracket(x1,x2,y,label,alpha){
+  ctx.save();
+  ctx.globalAlpha = alpha!==undefined?alpha:1;
+  ctx.strokeStyle='#ffd27a'; ctx.shadowColor='#ffd27a'; ctx.shadowBlur=6; ctx.lineWidth=2;
+  ctx.beginPath();
+  ctx.moveTo(x1,y-8); ctx.lineTo(x1,y); ctx.lineTo(x2,y); ctx.lineTo(x2,y-8);
+  ctx.stroke();
+  ctx.restore();
+  fillText(label,(x1+x2)/2,y+22,{size:16,color:'#ffd27a',weight:'500',alpha});
+}
+
+// ---------- background ----------
+function bg(t){
+  const g = ctx.createRadialGradient(W*0.5,H*0.42,80,W*0.5,H*0.5,900);
+  g.addColorStop(0,'#0d1a14');
+  g.addColorStop(0.55,'#081210');
+  g.addColorStop(1,'#020505');
+  ctx.fillStyle=g;
+  ctx.fillRect(0,0,W,H);
+  for(let i=0;i<14;i++){
+    const x = (i*97 + t*14) % (W+60) - 30;
+    const y = 60 + (i*53)%600 + Math.sin(t*0.4+i)*10;
+    ctx.save();
+    ctx.globalAlpha = 0.05+0.03*Math.sin(t+i);
+    ctx.fillStyle='#9be6a8';
+    ctx.beginPath(); ctx.arc(x,y,2.2,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function petriDish(cx,cy,r,alpha){
+  ctx.save();
+  ctx.globalAlpha = alpha!==undefined?alpha:1;
+  ctx.strokeStyle = 'rgba(180,220,200,0.4)';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
+  ctx.fillStyle='rgba(40,70,55,0.18)';
+  ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fill();
+  // inner rim highlight for glass/agar feel
+  ctx.strokeStyle='rgba(255,255,255,0.06)';
+  ctx.lineWidth=10;
+  ctx.beginPath(); ctx.arc(cx,cy,r-7,0,Math.PI*2); ctx.stroke();
+  ctx.restore();
+}
+
+function woodLog(cx,cy,r,alpha){
+  ctx.save();
+  ctx.globalAlpha = alpha!==undefined?alpha:1;
+  const g = ctx.createRadialGradient(cx,cy,4,cx,cy,r);
+  g.addColorStop(0,'#caa06b'); g.addColorStop(0.7,'#9c7042'); g.addColorStop(1,'#5a3d22');
+  ctx.fillStyle=g;
+  ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle='rgba(60,38,18,0.5)';
+  for(let i=1;i<7;i++){ ctx.lineWidth=1.4; ctx.beginPath(); ctx.arc(cx,cy,r*i/7,0,Math.PI*2); ctx.stroke(); }
+  ctx.strokeStyle='rgba(180,220,200,0.3)'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.stroke();
+  ctx.restore();
+}
+
+// inoculum agar plug marker — the colony's literal starting point inside the dish
+function plug(x,y,color,growIn){
+  const a = clamp(growIn,0,1);
+  if(a<=0) return;
+  ctx.save();
+  ctx.globalAlpha = 0.85*a;
+  ctx.fillStyle = color;
+  ctx.shadowColor = color; ctx.shadowBlur = 10;
+  ctx.beginPath(); ctx.arc(x,y,7*easeOut(a),0,Math.PI*2); ctx.fill();
+  ctx.globalAlpha = 0.5*a;
+  ctx.strokeStyle='rgba(255,255,255,0.5)'; ctx.lineWidth=1.2;
+  ctx.beginPath(); ctx.arc(x,y,10*easeOut(a),0,Math.PI*2); ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- branching hypha network ----------
+function buildHyphaTree(x0,y0,angle0,opts){
+  opts = opts||{};
+  const segs = [];
+  const maxDepth = opts.maxDepth||5;
+  const baseLen = opts.len||34;
+  function branch(x,y,angle,depth,tStart,lenScale){
+    if(depth>maxDepth) return;
+    const len = baseLen*lenScale*rnd(0.75,1.15);
+    const wiggle = rnd(-0.35,0.35);
+    const segCount = 4;
+    let cx=x, cy=y, cAngle=angle;
+    const segDur = (opts.segDur||0.55) * lenScale;
+    for(let s=0;s<segCount;s++){
+      const nx = cx + Math.cos(cAngle)*(len/segCount);
+      const ny = cy + Math.sin(cAngle)*(len/segCount);
+      segs.push({x1:cx,y1:cy,x2:nx,y2:ny,tStart:tStart + s*(segDur/segCount), tEnd:tStart+(s+1)*(segDur/segCount), depth});
+      cx=nx; cy=ny;
+      cAngle += wiggle*0.18;
+    }
+    const newT = tStart+segDur;
+    if(depth<maxDepth && Math.random()<0.85){
+      branch(cx,cy,cAngle+rnd(0.3,0.7),depth+1,newT,lenScale*0.78);
+    }
+    if(depth<maxDepth-1 && Math.random()<0.55){
+      branch(cx,cy,cAngle-rnd(0.3,0.8),depth+1,newT,lenScale*0.7);
+    }
+  }
+  branch(x0,y0,angle0,0,0,1);
+  return segs;
+}
+// a colony = several hypha seeds fanned around a facing angle, all rooted at the same inoculum point
+function buildColony(x0,y0,facingAngle,opts){
+  opts = opts||{};
+  const nSeeds = opts.nSeeds||5;
+  const spread = opts.spread!==undefined?opts.spread:Math.PI*0.95;
+  let segs = [];
+  for(let i=0;i<nSeeds;i++){
+    const a = facingAngle - spread/2 + spread*(nSeeds===1?0:i/(nSeeds-1)) + rnd(-0.08,0.08);
+    const sub = buildHyphaTree(x0,y0,a,opts);
+    const tOffset = i*0.12;
+    for(const s of sub){ s.tStart+=tOffset; s.tEnd+=tOffset; }
+    segs = segs.concat(sub);
+  }
+  return segs;
+}
+function drawHyphaTree(segs,growT,opts){
+  opts = opts||{};
+  ctx.save();
+  ctx.lineCap='round';
+  ctx.strokeStyle = opts.color||'#9be6a8';
+  ctx.globalAlpha = opts.alpha!==undefined?opts.alpha:1;
+  if(opts.glow){ ctx.shadowColor=opts.color; ctx.shadowBlur=opts.glow; }
+  for(const s of segs){
+    if(growT<=s.tStart) continue;
+    const f = clamp(map(growT,s.tStart,s.tEnd,0,1),0,1);
+    const x2 = lerp(s.x1,s.x2,f);
+    const y2 = lerp(s.y1,s.y2,f);
+    ctx.lineWidth = Math.max(0.6, (opts.width||2.4) - s.depth*0.28);
+    ctx.beginPath();
+    ctx.moveTo(s.x1,s.y1);
+    ctx.lineTo(x2,y2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ---------- progress bar / scene label chrome ----------
+const TOTAL = 110;
+function chrome(elapsed){
+  const frac = elapsed/TOTAL;
+  ctx.save();
+  ctx.fillStyle='rgba(255,255,255,0.08)';
+  ctx.fillRect(40,H-26,W-80,4);
+  ctx.fillStyle='#7be39a';
+  ctx.shadowColor='#7be39a'; ctx.shadowBlur=8;
+  ctx.fillRect(40,H-26,(W-80)*frac,4);
+  ctx.restore();
+  const totalLabel = Math.floor(TOTAL/60)+':'+pad2(Math.floor(TOTAL%60));
+  fillText(Math.floor(elapsed/60)+':'+pad2(Math.floor(elapsed%60))+' / '+totalLabel, W-40, H-44, {size:13,align:'right',color:'#8fae9c',font:'monospace',weight:'400'});
+}
+
+// persistent author credit — drawn every frame, independent of scene fades
+function credit(){
+  ctx.save();
+  ctx.globalAlpha = 0.82;
+  ctx.font = '400 13px Georgia, serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#bcd9c9';
+  ctx.shadowColor = '#000'; ctx.shadowBlur = 4;
+  ctx.fillText('Animation designed by Hafiz Umair Masood Awan', W-18, H-9);
+  ctx.restore();
+}
+
+// ====================================================================
+// SCENE 0: Title  (0 - 5s)
+// ====================================================================
+function sceneTitle(t,elapsed){
+  bg(elapsed);
+  const a = t<0.8? easeOut(t/0.8) : (t>4.2? 1-easeIn((t-4.2)/0.8) : 1);
+  fillText('Combative Interactions', W/2, H/2-76, {size:58,glow:28,glowColor:'#7be39a',color:'#eafff0',alpha:a});
+  fillText('Mechanisms of Fungal Antagonism', W/2, H/2-22, {size:25,color:'#9be6a8',alpha:a*0.9,weight:'500'});
+  if(t>1.4){
+    const a2 = a*map(t,1.4,2.2,0,1);
+    fillText('Direct Antagonism', W/2-210, H/2+36, {size:17,color:'#5fc7e0',weight:'700',alpha:a2});
+    fillText('Hyphal Interference · Mycoparasitism', W/2-210, H/2+62, {size:14,color:'#cdeede',weight:'400',alpha:a2});
+    fillText('Indirect Antagonism', W/2+210, H/2+36, {size:17,color:'#e0c24a',weight:'700',alpha:a2});
+    fillText('Antibiosis · Competition', W/2+210, H/2+62, {size:14,color:'#cdeede',weight:'400',alpha:a2});
+  }
+  if(t>2.6) fillText('Based on Awan & Asiegbu (2021), Forest Microbiology, Chapter 5', W/2, H/2+110, {size:14,color:'#6f8c7c',weight:'400',alpha:a*map(t,2.6,3.4,0,1)});
+}
+
+// ====================================================================
+// SCENE 1: Hyphal Interference  (5 - 30s), 25s
+// Source: Ikediugwu & Webster (1970); P. gigantea squashes H. annosum hyphae;
+// vacuolation, loss of turgor, hyphal swelling/burst (Woodward & Boddy 2008);
+// dual immunofluorescence labelling (Fig. 5.3 concept); P. gigantea used
+// commercially as biocontrol agent against H. annosum.
+// ====================================================================
+const DISH_CX = W/2, DISH_CY = H*0.50, DISH_R = 270;
+let hiTreeA=null, hiTreeB=null;
+const HI_AX = DISH_CX-110, HI_AY = DISH_CY, HI_BX = DISH_CX+110, HI_BY = DISH_CY;
+function initHI(){
+  hiTreeA = buildColony(HI_AX,HI_AY,0,{maxDepth:5,len:36,segDur:0.55,nSeeds:5,spread:2.6});
+  hiTreeB = buildColony(HI_BX,HI_BY,Math.PI,{maxDepth:5,len:36,segDur:0.55,nSeeds:5,spread:2.6});
+}
+function sceneHI(t,elapsed){
+  bg(elapsed);
+  if(!hiTreeA) initHI();
+  petriDish(DISH_CX,DISH_CY,DISH_R,map(t,0,0.8,0,1));
+
+  fillText('Direct Antagonism — Hyphal Interference', W/2, 92, {size:30,glow:18,glowColor:'#7be39a',alpha:map(t,0,0.8,0,1)});
+  fillText('Phlebiopsis gigantea  vs.  Heterobasidion annosum', W/2, 132, {size:19,color:'#9be6a8',weight:'500',alpha:map(t,0.9,1.7,0,1)*map(t,17.3,18.1,1,0)});
+
+  plug(HI_AX,HI_AY,'#5fc7e0', map(t,0.4,0.9,0,1));
+  plug(HI_BX,HI_BY,'#e08a4a', map(t,0.4,0.9,0,1));
+  if(t>1.1){ fillText('P. gigantea', HI_AX, HI_AY-100, {size:16,color:'#5fc7e0',weight:'600',alpha:map(t,1.1,1.8,0,1)}); fillText('inoculum plug', HI_AX, HI_AY-80, {size:12,color:'#7fb8cc',weight:'400',alpha:map(t,1.1,1.8,0,1)}); }
+  if(t>1.1){ fillText('H. annosum', HI_BX, HI_BY-100, {size:16,color:'#e08a4a',weight:'600',alpha:map(t,1.1,1.8,0,1)}); fillText('inoculum plug', HI_BX, HI_BY-80, {size:12,color:'#d3a172',weight:'400',alpha:map(t,1.1,1.8,0,1)}); }
+
+  const growT = clamp((t-0.6)*0.5,0,3.0);
+  drawHyphaTree(hiTreeA, growT, {color:'#5fc7e0', glow:10, width:2.6});
+  drawHyphaTree(hiTreeB, growT, {color:'#e08a4a', glow:10, width:2.6});
+
+  // contact / barrage zone forms once colonies are fully grown
+  if(t>7.5){
+    const bf = clamp(map(t,7.5,9.5,0,1),0,1);
+    ctx.save();
+    ctx.globalAlpha = 0.5*bf;
+    ctx.strokeStyle='#ffd27a';
+    ctx.shadowColor='#ffd27a'; ctx.shadowBlur=16;
+    ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(DISH_CX,DISH_CY-130); ctx.lineTo(DISH_CX,DISH_CY+130); ctx.stroke();
+    ctx.restore();
+    if(t>7.9 && t<10.5) fillText('Hyphae meet — barrage / contact zone forms', W/2, H*0.78, {size:17,color:'#ffd27a',weight:'500',alpha:map(t,7.9,8.7,0,1)*map(t,9.7,10.5,1,0)});
+  }
+
+  // squashing: H. annosum hyphae nearest the contact zone vacuolate, swell, lose turgor, thin & burst
+  if(t>9.8){
+    const sf = clamp(map(t,9.8,16,0,1),0,1);
+    for(const s of hiTreeB){
+      if(s.x1 > DISH_CX-50 && s.depth<=3){
+        const dist = Math.abs(s.x1-DISH_CX);
+        const local = clamp(map(dist,0,160,1,0),0,1)*sf;
+        if(local>0.05){
+          ctx.save();
+          ctx.globalAlpha = 0.55*local;
+          ctx.fillStyle='#ffe9c2';
+          ctx.shadowColor='#ffe9c2'; ctx.shadowBlur=6;
+          ctx.beginPath(); ctx.arc(lerp(s.x1,s.x2,0.5),lerp(s.y1,s.y2,0.5), 2.2+local*3.2,0,Math.PI*2); ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+    if(t>10.2 && t<15.5) fillText('Hyphal swelling, vacuolation, loss of turgor', W/2, H*0.84, {size:16,color:'#ffe9c2',weight:'500',alpha:map(t,10.2,11.0,0,1)*map(t,14.7,15.5,1,0)});
+    if(t>11.5 && Math.random()<0.4) emit(DISH_CX+rnd(-110,5),DISH_CY+rnd(-90,90),{n:2,life:0.6,size:rnd(1,2.4),color:'#ffe9c2',vx:rnd(-4,4),vy:rnd(-6,-1),glow:6,gravity:6});
+  }
+
+  // stylized schematic inset (original illustration, NOT a reproduction of the published figure)
+  if(t>14.0){
+    const pf = map(t,14.0,15.0,0,1);
+    panel(W-330,150,300,168,pf*0.95);
+    fillText('Schematic — dual fluorescence concept', W-330+150,178,{size:14,color:'#cdeede',weight:'600',alpha:pf});
+    ctx.save();
+    ctx.globalAlpha=pf;
+    ctx.strokeStyle='#7be39a'; ctx.lineWidth=2.5; ctx.shadowColor='#7be39a'; ctx.shadowBlur=6;
+    ctx.beginPath(); ctx.moveTo(W-310,262); ctx.bezierCurveTo(W-260,212,W-220,302,W-160,252); ctx.stroke();
+    ctx.strokeStyle='#ff6f6f'; ctx.shadowColor='#ff6f6f';
+    ctx.beginPath(); ctx.moveTo(W-220,302); ctx.bezierCurveTo(W-200,272,W-170,262,W-140,257); ctx.stroke();
+    ctx.restore();
+    fillText('green = chitin stain (both fungi)', W-330+150,280,{size:12.5,color:'#9be6a8',weight:'400',alpha:pf});
+    fillText('red = anti-H. annosum antibody', W-330+150,297,{size:12.5,color:'#ff9a9a',weight:'400',alpha:pf});
+  }
+
+  if(t>17.5) fillText('Squashed hyphae lose function — a less-aggressive strategy than mycoparasitism', W/2, H*0.90, {size:15,color:'#cdeede',weight:'500',alpha:map(t,17.5,18.3,0,1)*map(t,22.5,23.3,1,0)});
+  if(t>19.0) fillText('First described by Ikediugwu & Webster (1970)', W/2, 132, {size:17,color:'#7be39a',weight:'500',alpha:map(t,19.0,19.8,0,1)*map(t,21.7,22.5,1,0)});
+  if(t>23.0) fillText('P. gigantea is used commercially as a biocontrol agent against H. annosum', W/2, 132, {size:17,color:'#7be39a',weight:'500',alpha:map(t,23.0,23.8,0,1)});
+
+  chrome(elapsed);
+}
+
+// ====================================================================
+// SCENE 2: Mycoparasitism (30 - 58s), 28s
+// Source: Trichoderma spp., Clonostachys rosea parasitizing Botrytis cinerea /
+// Fusarium graminearum; enzymes (β-glucanases, proteases, chitinases); peptaibols
+// disrupt membranes -> hyphal leakage & cell death; biotrophic vs necrotrophic
+// categories (Table 5.3).
+// ====================================================================
+let mpHost=null, mpParasite=null;
+const MP_HX = DISH_CX+130, MP_HY = DISH_CY, MP_PX = DISH_CX-130, MP_PY = DISH_CY;
+function initMP(){
+  mpHost = buildColony(MP_HX,MP_HY,Math.PI,{maxDepth:5,len:34,segDur:0.55,nSeeds:5,spread:2.6});
+  mpParasite = buildColony(MP_PX,MP_PY,0,{maxDepth:5,len:32,segDur:0.55,nSeeds:5,spread:2.2});
+}
+function sceneMP(t,elapsed){
+  bg(elapsed);
+  if(!mpHost) initMP();
+  petriDish(DISH_CX,DISH_CY,DISH_R,1);
+
+  fillText('Direct Antagonism — Mycoparasitism', W/2, 92, {size:30,glow:18,glowColor:'#7be39a',alpha:map(t,0,0.8,0,1)});
+  fillText('Trichoderma sp.  parasitizing a host hypha', W/2, 132, {size:19,color:'#9be6a8',weight:'500',alpha:map(t,0.9,1.7,0,1)*map(t,19.0,19.8,1,0)});
+
+  plug(MP_PX,MP_PY,'#8be05a', map(t,0.4,0.9,0,1));
+  plug(MP_HX,MP_HY,'#e08a4a', map(t,0.4,0.9,0,1));
+  if(t>1.1){ fillText('mycoparasite', MP_PX, MP_PY-96, {size:16,color:'#8be05a',weight:'600',alpha:map(t,1.1,1.8,0,1)}); }
+  if(t>1.1){ fillText('host hypha', MP_HX, MP_HY-96, {size:16,color:'#e08a4a',weight:'600',alpha:map(t,1.1,1.8,0,1)}); }
+
+  const growT = clamp((t-0.6)*0.5,0,3.0);
+  drawHyphaTree(mpHost, growT, {color:'#e08a4a', glow:9, width:2.6});
+  drawHyphaTree(mpParasite, growT, {color:'#8be05a', glow:11, width:2.2});
+
+  // parasite hypha coils & advances toward host along a bezier path
+  const sx=MP_PX+60, sy=MP_PY+10, ex=MP_HX-60, ey=MP_HY;
+  const cx1=lerp(sx,ex,0.35), cy1=MP_PY+90, cx2=lerp(sx,ex,0.65), cy2=MP_HY-90;
+  const cf = clamp(map(t,8.0,15.0,0,1),0,1);
+  if(cf>0){
+    ctx.save();
+    ctx.strokeStyle='#8be05a'; ctx.shadowColor='#8be05a'; ctx.shadowBlur=10; ctx.lineWidth=3;
+    ctx.beginPath();
+    const N=60, n2=Math.round(N*cf);
+    for(let i=0;i<=n2;i++){
+      const u=i/N;
+      const x = (1-u)**3*sx + 3*(1-u)**2*u*cx1 + 3*(1-u)*u**2*cx2 + u**3*ex;
+      const y = (1-u)**3*sy + 3*(1-u)**2*u*cy1 + 3*(1-u)*u**2*cy2 + u**3*ey;
+      const wob = Math.sin(u*26)*6*Math.min(1,u*3);
+      if(i===0) ctx.moveTo(x,y+wob); else ctx.lineTo(x,y+wob);
+    }
+    ctx.stroke();
+    ctx.restore();
+    if(t>8.5 && t<13.0) fillText('Parasite grows along and coils around the host hypha', W/2, H*0.80, {size:16,color:'#bff0a0',weight:'500',alpha:map(t,8.5,9.3,0,1)*map(t,12.2,13.0,1,0)});
+  }
+
+  // enzymatic attack + lysis once contact made
+  if(t>15.5){
+    const lf = clamp(map(t,15.5,20.0,0,1),0,1);
+    if(t>15.5 && t<18.5) fillText('β-glucanases · proteases · chitinases dissolve the host wall', W/2, H*0.86, {size:15,color:'#cdeede',weight:'500',alpha:map(t,15.5,16.3,0,1)*map(t,17.7,18.5,1,0)});
+    if(Math.random()<0.5) emit(ex+rnd(-30,10),ey+rnd(-10,30),{n:2,life:0.7,size:rnd(1.2,2.6),color:'#bff0a0',vx:rnd(-10,10),vy:rnd(-10,10),glow:7});
+    ctx.save();
+    ctx.globalAlpha = 0.45*lf;
+    ctx.fillStyle='#3a2a1c';
+    ctx.beginPath(); ctx.arc(ex,ey,10+lf*8,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+    if(t>18.6 && t<22.0) fillText('Penetration + peptaibols cause membrane leakage and host cell death', W/2, H*0.86, {size:15,color:'#cdeede',weight:'500',alpha:map(t,18.6,19.4,0,1)*map(t,21.2,22.0,1,0)});
+  }
+  if(t>20.5) fillText('e.g. Clonostachys rosea parasitizes Botrytis cinerea & Fusarium graminearum', W/2, 132, {size:16,color:'#7be39a',weight:'500',alpha:map(t,20.5,21.3,0,1)*map(t,23.6,24.4,1,0)});
+
+  // taxonomy mini-card: Table 5.3 categories
+  if(t>23.0){
+    const pf = map(t,23.0,24.0,0,1);
+    panel(40,148,380,232,pf*0.95);
+    fillText('Mycoparasitic categories (Table 5.3)', 230,176,{size:15,color:'#cdeede',weight:'600',alpha:pf});
+    const rows = [
+      ['Intracellular biotroph','Ampelomyces → powdery mildews'],
+      ['Haustorial biotroph','Piptocephalis → Mucorales'],
+      ['Fusion biotroph','Gonatobotrys simplex → Alternaria'],
+      ['Contact necrotroph','P. gigantea → H. annosum'],
+      ['Invasive necrotroph','Rozella → Allomyces']
+    ];
+    rows.forEach((r,i)=>{
+      fillText(r[0]+':', 56, 204+i*34, {size:13.5,align:'left',color:'#9be6a8',weight:'600',alpha:pf});
+      fillText(r[1], 56, 220+i*34, {size:12,align:'left',color:'#cdeede',weight:'400',alpha:pf});
+    });
+  }
+
+  chrome(elapsed);
+}
+
+// ====================================================================
+// SCENE 3: Competition (58 - 83s), 25s
+// Source: Xylaria hypoxylon — early colonizing ascomycete able to extend its
+// territory once no uncolonized resource remains; primary vs secondary resource.
+// ====================================================================
+let compA=null, compB=null;
+const CMP_AX = DISH_CX-120, CMP_AY = DISH_CY, CMP_BX = DISH_CX+120, CMP_BY = DISH_CY;
+function initComp(){
+  compA = buildColony(CMP_AX,CMP_AY,0,{maxDepth:5,len:32,segDur:0.5,nSeeds:6,spread:3.0});
+  compB = buildColony(CMP_BX,CMP_BY,Math.PI,{maxDepth:5,len:32,segDur:0.5,nSeeds:6,spread:3.0});
+}
+function sceneComp(t,elapsed){
+  bg(elapsed);
+  if(!compA) initComp();
+  woodLog(DISH_CX,DISH_CY,DISH_R,map(t,0,0.8,0,1));
+
+  fillText('Indirect Antagonism — Competition', W/2, 92, {size:30,glow:18,glowColor:'#7be39a',alpha:map(t,0,0.8,0,1)});
+  fillText('Racing to capture a shared wood substrate', W/2, 132, {size:19,color:'#9be6a8',weight:'500',alpha:map(t,0.9,1.7,0,1)*map(t,19.5,20.3,1,0)});
+
+  plug(CMP_AX,CMP_AY,'#dfe6e8', map(t,0.4,0.9,0,1));
+  plug(CMP_BX,CMP_BY,'#7fb0d6', map(t,0.4,0.9,0,1));
+  if(t>1.1){ fillText('Xylaria hypoxylon', CMP_AX, CMP_AY-96, {size:15,color:'#dfe6e8',weight:'600',alpha:map(t,1.1,1.8,0,1)}); fillText('(early colonizer)', CMP_AX, CMP_AY-78, {size:12,color:'#bcd', weight:'400',alpha:map(t,1.1,1.8,0,1)}); }
+  if(t>1.1){ fillText('competitor species', CMP_BX, CMP_BY-96, {size:15,color:'#7fb0d6',weight:'600',alpha:map(t,1.1,1.8,0,1)}); }
+
+  const growT = clamp((t-0.6)*0.45,0,3.2);
+  drawHyphaTree(compA, growT, {color:'#dfe6e8', glow:8, width:2.4});
+  drawHyphaTree(compB, growT, {color:'#7fb0d6', glow:8, width:2.4});
+
+  if(t>3.2 && t<7.0) fillText('Primary resource: uninhabited substrate, claimed by fast dispersal & growth', W/2, H*0.80, {size:16,color:'#cdeede',weight:'500',alpha:map(t,3.2,4.0,0,1)*map(t,6.4,7.0,1,0)});
+
+  // shrinking "uncolonized resource remaining" ring between the two colonies
+  if(t>5.0 && t<11.5){
+    const shrink = clamp(map(t,5.0,11.0,1,0.08),0.08,1);
+    ctx.save();
+    ctx.globalAlpha = 0.55*map(t,5.0,5.8,0,1)*map(t,10.6,11.5,1,0);
+    ctx.setLineDash([5,5]);
+    ctx.strokeStyle='#ffd27a'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(DISH_CX,DISH_CY,40*shrink+6,0,Math.PI*2); ctx.stroke();
+    ctx.restore();
+    fillText('uncolonized resource remaining', DISH_CX, DISH_CY-150, {size:13,color:'#ffd27a',weight:'500',alpha:0.85*map(t,5.0,5.8,0,1)*map(t,10.6,11.5,1,0)});
+  }
+
+  // territory race: Xylaria (A) is the more aggressive coloniser -> after uncolonized resource is gone, A extends into B's zone
+  if(t>11.0){
+    const ext = clamp(map(t,11.0,18.0,0,1),0,1);
+    ctx.save();
+    ctx.strokeStyle='#dfe6e8'; ctx.shadowColor='#dfe6e8'; ctx.shadowBlur=8; ctx.lineWidth=2;
+    for(let i=0;i<5;i++){
+      const ang = -0.5+i*0.25;
+      const len = 110*ext;
+      const sx=DISH_CX-30, sy=DISH_CY+8;
+      ctx.globalAlpha = 0.5*ext;
+      ctx.beginPath();
+      ctx.moveTo(sx,sy);
+      ctx.lineTo(sx+Math.cos(ang)*len, sy+Math.sin(ang)*len*0.55);
+      ctx.stroke();
+    }
+    ctx.restore();
+    if(t>11.4 && t<14.5) fillText('Once no uncolonized resource remains, the stronger competitor extends its territory', W/2, H*0.86, {size:15,color:'#cdeede',weight:'500',alpha:map(t,11.4,12.2,0,1)*map(t,13.7,14.5,1,0)});
+  }
+  if(t>16.0 && t<20.5) fillText('Secondary-resource success depends on competitive ability & aggressiveness', W/2, H*0.86, {size:15,color:'#cdeede',weight:'500',alpha:map(t,16.0,16.8,0,1)*map(t,19.7,20.5,1,0)});
+  if(t>21.0) fillText('Xylaria hypoxylon — a typical early-colonizing ascomycete', W/2, 132, {size:16,color:'#7be39a',weight:'500',alpha:map(t,21.0,21.8,0,1)});
+
+  chrome(elapsed);
+}
+
+// ====================================================================
+// SCENE 4: Antibiosis (83 - 103s), 20s
+// Source: Fleming's accidental discovery of penicillin (1928); mutual inhibition
+// at distance >=15mm considered antibiosis; Diplodia pinea vs Botrytis cinerea
+// inhibition at a distance; antagonist secretes antibiotics/lytic enzymes/VOCs/toxins.
+// ====================================================================
+let abA=null, abB=null;
+const AB_AX = DISH_CX-130, AB_AY = DISH_CY, AB_BX = DISH_CX+130, AB_BY = DISH_CY;
+function initAB(){
+  abA = buildColony(AB_AX,AB_AY,0,{maxDepth:5,len:30,segDur:0.5,nSeeds:5,spread:2.4});
+  abB = buildColony(AB_BX,AB_BY,Math.PI,{maxDepth:5,len:30,segDur:0.5,nSeeds:5,spread:2.4});
+}
+function sceneAB(t,elapsed){
+  bg(elapsed);
+  if(!abA) initAB();
+  petriDish(DISH_CX,DISH_CY,DISH_R,1);
+
+  fillText('Indirect Antagonism — Antibiosis', W/2, 92, {size:30,glow:18,glowColor:'#7be39a',alpha:map(t,0,0.8,0,1)});
+  fillText('Diplodia pinea  vs.  Botrytis cinerea — inhibition at a distance', W/2, 132, {size:18,color:'#9be6a8',weight:'500',alpha:map(t,0.8,1.6,0,1)*map(t,14.7,15.5,1,0)});
+
+  plug(AB_AX,AB_AY,'#c97fdc', map(t,0.4,0.9,0,1));
+  plug(AB_BX,AB_BY,'#e0c24a', map(t,0.4,0.9,0,1));
+  if(t>1.0){ fillText('Diplodia pinea', AB_AX, AB_AY-96, {size:15,color:'#c97fdc',weight:'600',alpha:map(t,1.0,1.7,0,1)}); }
+  if(t>1.0){ fillText('Botrytis cinerea', AB_BX, AB_BY-96, {size:15,color:'#e0c24a',weight:'600',alpha:map(t,1.0,1.7,0,1)}); }
+
+  const growT = clamp((t-0.6)*0.55,0,2.2);
+  drawHyphaTree(abA, growT, {color:'#c97fdc', glow:9, width:2.4});
+  drawHyphaTree(abB, growT, {color:'#e0c24a', glow:9, width:2.4});
+
+  // diffusing metabolite cloud from A toward B; a visible gap (inhibition zone) always remains
+  if(t>4.5){
+    const cf = clamp(map(t,4.5,11.0,0,1),0,1);
+    for(let i=0;i<3;i++){
+      const cx = lerp(DISH_CX-30,DISH_CX+40,cf);
+      const cy = DISH_CY+Math.sin(elapsed*1.3+i)*30;
+      const g = ctx.createRadialGradient(cx,cy,2,cx,cy,70+cf*30);
+      g.addColorStop(0,'rgba(201,127,220,0.22)');
+      g.addColorStop(1,'rgba(201,127,220,0)');
+      ctx.save(); ctx.fillStyle=g;
+      ctx.beginPath(); ctx.arc(cx,cy,70+cf*30,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+    if(Math.random()<0.5) emit(lerp(DISH_CX-50,DISH_CX+60,cf), DISH_CY+rnd(-40,40), {n:1,life:1.0,size:rnd(1.5,3),color:'#c97fdc',vx:rnd(4,10),vy:rnd(-4,4),glow:8,gravity:0});
+    if(t>4.9 && t<8.5) fillText('Secreted metabolites diffuse outward — antibiotics, lytic enzymes, VOCs, toxins', W/2, H*0.78, {size:16,color:'#cdeede',weight:'500',alpha:map(t,4.9,5.7,0,1)*map(t,7.7,8.5,1,0)});
+  }
+
+  if(t>9.5){
+    const pf = map(t,9.5,10.3,0,1)*map(t,13.6,14.4,1,0);
+    bracket(DISH_CX-46,DISH_CX+62,DISH_CY+150,'≥ 15 mm gap = antibiosis',pf);
+  }
+  if(t>10.5 && t<15.0) fillText('Mutual inhibition ≥15 mm apart in culture is classed as antibiosis', W/2, H*0.84, {size:16,color:'#cdeede',weight:'500',alpha:map(t,10.5,11.3,0,1)*map(t,14.2,15.0,1,0)});
+  if(t>15.5) fillText('Concept reinforced by Fleming’s accidental discovery of penicillin (1928)', W/2, 132, {size:16,color:'#7be39a',weight:'500',alpha:map(t,15.5,16.3,0,1)});
+
+  chrome(elapsed);
+}
+
+// ====================================================================
+// SCENE 5: Closing (103 - 110s)
+// ====================================================================
+function sceneClosing(t,elapsed){
+  bg(elapsed);
+  const a = easeOut(t/0.8);
+  fillText('Direct Antagonism: Hyphal Interference · Mycoparasitism', W/2, H/2-32, {size:23,color:'#9be6a8',weight:'500',alpha:a});
+  fillText('Indirect Antagonism: Antibiosis · Competition', W/2, H/2+8, {size:23,color:'#9be6a8',weight:'500',alpha:a});
+  fillText('Awan & Asiegbu (2021) — Forest Microbiology, Ch.5', W/2, H/2+54, {size:15,color:'#6f8c7c',weight:'400',alpha:a});
+}
+
+// ====================================================================
+// in-page recording: canvas.captureStream() + MediaRecorder
+// Captures ONLY the canvas pixels (the button/status div live in the DOM
+// outside the canvas, so they never appear in the recorded video). Records
+// exactly one full pass, 0s -> TOTAL=110s, then stops and triggers a normal
+// browser file download automatically. No server, ffmpeg, or extra software.
+// Container/codec is whatever this browser's MediaRecorder actually supports
+// (MP4/H.264 is tried first; WebM/VP9 is the fallback) — the downloaded file
+// extension always matches the real format produced, never assumed.
+// ====================================================================
+function pickRecordingMime(){
+  if(!window.MediaRecorder) return null;
+  const candidates = [
+    'video/mp4;codecs=h264',
+    'video/mp4',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm'
+  ];
+  for(const c of candidates){ if(MediaRecorder.isTypeSupported(c)) return c; }
+  return '';
+}
+function fmtTime(s){ return Math.floor(s/60)+':'+pad2(Math.floor(s%60)); }
+
+let recording = false;
+let recordStopRequested = false;
+let mediaRecorder = null;
+let recordedChunks = [];
+const RECORD_FPS = 30;
+const RECORD_BITRATE = 8000000; // 8 Mbps target, 1280x720
+
+function startRecording(){
+  if(recording) return;
+  if(!window.MediaRecorder || !canvas.captureStream){
+    recStatus.textContent = 'In-page recording is not supported in this browser. Use your OS screen recorder instead.';
+    return;
+  }
+  const mime = pickRecordingMime();
+  let stream;
+  try{ stream = canvas.captureStream(RECORD_FPS); }
+  catch(e){ recStatus.textContent = 'captureStream failed: '+e.message; return; }
+  const options = {videoBitsPerSecond: RECORD_BITRATE};
+  if(mime) options.mimeType = mime;
+  try{ mediaRecorder = new MediaRecorder(stream, options); }
+  catch(e){ recStatus.textContent = 'MediaRecorder could not start: '+e.message; return; }
+
+  recordedChunks = [];
+  mediaRecorder.ondataavailable = (e)=>{ if(e.data && e.data.size>0) recordedChunks.push(e.data); };
+  mediaRecorder.onstop = ()=>{
+    const outType = mediaRecorder.mimeType || mime || 'video/webm';
+    const ext = outType.indexOf('mp4')!==-1 ? 'mp4' : 'webm';
+    const blob = new Blob(recordedChunks, {type: outType});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'combative_interactions.'+ext;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(url), 8000);
+    recStatus.textContent = 'Downloaded combative_interactions.'+ext+' ('+(blob.size/1048576).toFixed(1)+' MB, '+outType+'). Click to record again.';
+    recBtn.disabled = false;
+    recBtn.textContent = '● Record & Auto-Download';
+    recording = false;
+    recordStopRequested = false;
+  };
+
+  mediaRecorder.start();
+  recording = true;
+  recordStopRequested = false;
+  startTime = null;   // restart the animation clock so capture begins exactly at t=0
+  particles = [];
+  recBtn.disabled = true;
+  recBtn.textContent = 'Recording…';
+  recStatus.textContent = 'Recording 0:00 / '+fmtTime(TOTAL)+' — will auto-download when finished.';
+}
+function stopRecordingAndFinalize(){
+  if(mediaRecorder && mediaRecorder.state!=='inactive') mediaRecorder.stop();
+}
+recBtn.addEventListener('click', startRecording);
+
+// ====================================================================
+// scene routing
+// ====================================================================
+const scenes = [
+  {fn:sceneTitle,   start:0,   end:5},
+  {fn:sceneHI,      start:5,   end:30},
+  {fn:sceneMP,      start:30,  end:58},
+  {fn:sceneComp,    start:58,  end:83},
+  {fn:sceneAB,      start:83,  end:103},
+  {fn:sceneClosing, start:103, end:110},
+];
+const FADE = 0.4; // fade-in/out duration, contained INSIDE each scene's own window — scenes never overlap
+
+let startTime = null;
+function frame(now){
+  if(startTime===null) startTime = now;
+  const rawElapsed = (now-startTime)/1000;
+  // While recording, play exactly one pass (0 -> TOTAL) instead of looping forever,
+  // so the captured file is one complete, clean play-through with no wraparound.
+  const elapsed = recording ? Math.min(rawElapsed, TOTAL-0.0001) : (rawElapsed % TOTAL);
+  const dt = Math.min(0.05, 1/60);
+
+  ctx.clearRect(0,0,W,H);
+
+  // Exactly one scene is ever drawn per frame: ranges [start,end) are contiguous and
+  // non-overlapping, so the outgoing scene's text can never double-expose with the
+  // incoming scene's text. Each scene dissolves through near-black at its own
+  // boundaries instead of cross-fading directly into the next scene's content.
+  for(const sc of scenes){
+    if(elapsed < sc.start || elapsed >= sc.end) continue;
+    const dur = sc.end - sc.start;
+    const local = elapsed - sc.start;
+    let alpha = 1;
+    if(local < FADE) alpha = local/FADE;
+    else if(local > dur-FADE) alpha = (dur-local)/FADE;
+    alpha = clamp(alpha,0,1);
+    if(alpha>0.002){
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      sc.fn(local, elapsed);
+      ctx.restore();
+    }
+    break;
+  }
+
+  tickParticles(dt);
+  credit();
+
+  if(recording){
+    recStatus.textContent = 'Recording '+fmtTime(Math.min(rawElapsed,TOTAL))+' / '+fmtTime(TOTAL)+' — will auto-download when finished.';
+    if(rawElapsed >= TOTAL && !recordStopRequested){
+      recordStopRequested = true;
+      stopRecordingAndFinalize();
+    }
+  }
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
