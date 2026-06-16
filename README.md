@@ -3,12 +3,14 @@
 **Suggested repository name:** `combative-interactions-animation`
 (rename freely — this is just a suggestion)
 
+Demo: https://youtu.be/gvLF2GIp5WE
+
 **Suggested repository description:**
-> A self-contained HTML5 canvas animation visualizing the four combative interaction mechanisms in fungal antagonism — hyphal interference, mycoparasitism, competition, and antibiosis — based on Awan & Asiegbu (2021), *Forest Microbiology*, Ch.5.
+> A self-contained HTML5 canvas animation visualizing the four combative interaction mechanisms in fungal antagonism - hyphal interference, mycoparasitism, competition, and antibiosis - based on Awan & Asiegbu (2021), *Forest Microbiology*, Ch.5.
 
 ## What this is
 
-`combative_interactions.html` is a single-file, dependency-free animation (HTML + CSS + vanilla JavaScript, rendered with the Canvas 2D API) that dramatizes four fungal antagonism mechanisms described in the cited source. It runs entirely client-side — no build step, no server, no external libraries.
+`combative_interactions.html` is a single-file, dependency-free animation (HTML + CSS + vanilla JavaScript, rendered with the Canvas 2D API) that dramatizes four fungal antagonism mechanisms described in the cited source. It runs entirely client-side - no build step, no server, no external libraries.
 
 | Scene | Time range | Mechanism |
 |---|---|---|
@@ -21,7 +23,7 @@
 
 Total runtime: 1 minute 50 seconds, looping continuously when previewed normally.
 
-All illustrations (the dual-fluorescence schematic, hyphal swelling, enzyme diffusion, etc.) are original stylized drawings created for this animation — they are **not** reproductions of any published figure from the source chapter.
+All illustrations (the dual-fluorescence schematic, hyphal swelling, enzyme diffusion, etc.) are original stylized drawings created for this animation - they are **not** reproductions of any published figure from the source chapter.
 
 ## How to view it
 
@@ -32,13 +34,13 @@ Open `combative_interactions.html` in any modern desktop browser (Chrome, Firefo
 A **"● Record & Auto-Download"** button is built into the page (top-right corner). Clicking it:
 1. Restarts the animation from 0:00.
 2. Captures the canvas via the `captureStream()` + `MediaRecorder` Web APIs.
-3. Plays through the full 1:50 once, then automatically stops recording and downloads the file — no further interaction needed.
+3. Plays through the full 1:50 once, then automatically stops recording and downloads the file - no further interaction needed.
 
 The output container/codec (MP4+H.264 vs. WebM+VP9) depends on what the visitor's browser supports; the script detects this at runtime and the downloaded filename's extension always matches the actual format produced. This has not been verified to produce a download in every browser/version — test it once after cloning.
 
 ## Source
 
-Awan, H. U. M., & Asiegbu, F. O. (2021). Interspecific interactions within fungal communities associated with wood decay and forest trees. In *Forest Microbiology* (Ch. 5). Elsevier. DOI: [10.1016/B978-0-12-822542-4.00020-6](https://doi.org/10.1016/B978-0-12-822542-4.00020-6)
+Awan, H. U. M., & Asiegbu, F. O. (2021). Interspecific interactions within fungal communities associated with wood decay and forest trees. In *Forest Microbiology* (Ch. 5). Elsevier. DOI: https://doi.org/10.1016/B978-0-12-822542-4.00020-6
 
 ## Credit
 
